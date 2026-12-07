@@ -15,7 +15,7 @@
   공식 정보의 대리 지표로 사용 (예비)
 - 검정: 편별 절대오차 윌콕슨 단측 (모델 오차 < 기준선 오차)
 
-실행: python analysis/analyze_5day.py   (결과는 화면 출력 + analysis/figures_5day/)
+실행: python analysis/analyze_5day.py   (결과는 화면 출력 + analysis/figures_5day/ + data/arrivals_5day.csv)
 """
 import glob, os, warnings
 import numpy as np, pandas as pd
@@ -79,6 +79,13 @@ def _prev(g):
     return pd.Series(out, index=g.index)
 a['prev_delay'] = a.groupby(['day', 'airline'], group_keys=False).apply(_prev)
 CAT = ['airline', 'direction']; NUM = ['sched_hour', 'weekend', 'prev_delay']
+# 합친 5일 도착편을 파일로 저장 (data/arrivals_5day.csv)
+_o = a.assign(구분=np.where(a.day == TEST_DAY, '평가', np.where(a.delay_min >= 180, '제외(180분+)', '학습')))
+_o = _o.sort_values(['day', 'sch', 'direction', 'flightid'])
+_o.assign(scheduled=_o.sch.dt.strftime('%Y-%m-%d %H:%M'), actual_arrival=_o.est.dt.strftime('%Y-%m-%d %H:%M'))[
+    ['day', 'flightid', 'airline', 'direction', 'scheduled', 'actual_arrival', 'delay_min',
+     'sched_hour', 'weekend', 'prev_delay', '구분']].to_csv(
+    os.path.join(DATA, 'arrivals_5day.csv'), index=False, encoding='utf-8-sig')
 
 # ---------- 3. 학습·평가 ----------
 tr = a[a.day.isin(TRAIN_DAYS) & (a.delay_min < 180)]; te = a[a.day == TEST_DAY]

@@ -40,6 +40,7 @@ analysis/analyze_prototype.py   초기 3일 분석 (공동운항 포함, 요일 
 analysis/figures/               초기 3일 분석 그래프
 data/train_raw.csv              2026.12.3~6 김포↔제주 도착편 894건 (공항공사 GW API, 한 번에 받은 원본)
 data/pc_snapshots_20261206.csv  12/6 PC 수집기 10분 간격 64회 스냅샷 (공식 예상시각 변화 기록)
+data/arrivals_5day.csv          위 세 자료를 합친 5일 도착편 872편 (분석에 쓴 최종 표, analyze_5day.py가 생성)
 data/eta_log/                   GitHub Actions 자동 수집 스냅샷 (날짜별 폴더)
 ```
 
