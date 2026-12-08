@@ -49,7 +49,7 @@ A = pd.DataFrame(dict(day=A._date, flightid=A.flightid, airline=A.airline, direc
 #  본 연구에서는 실제 도착 순서로 정의를 고정할 예정)
 ORDERED = ['2026/12/07/eta_20261207_0554.csv', '2026/12/07/eta_20261207_2046.csv',
            '2026/12/07/eta_20261207_1117.csv', '2026/12/06/eta_20261206_2134.csv']
-later = sorted(set(glob.glob(os.path.join(DATA, 'eta_log', '2026', '12', '*', '*.csv'))) -
+later = sorted(set(glob.glob(os.path.join(DATA, 'eta_log', '2026', '12', '*', 'eta_*.csv'))) -
                {os.path.join(DATA, 'eta_log', *f.split('/')) for f in ORDERED})
 snap_files = [os.path.join(DATA, 'pc_snapshots_20261206.csv')] + \
     [os.path.join(DATA, 'eta_log', *f.split('/')) for f in ORDERED] + later
