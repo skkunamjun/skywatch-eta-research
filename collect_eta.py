@@ -17,6 +17,7 @@ demo_eta.py, app.py와 독립적인 파일이며 둘 다 건드리지 않는다.
 
 import argparse
 import csv
+import json
 import math
 import os
 import sys
@@ -55,7 +56,23 @@ CSV_FIELDS = [
     "rmkKor",
     "fgenTime",
     "skywatch_eta",  # SkyWatch(airplanes.live/OpenSky) 실시간 위치 기반 추정 도착시각, 못 찾으면 빈 값
+    # ── 2026.12.8 추가: 본 연구 변수(공동운항 제거·기체 연결·혼잡도 등)에 쓸 원본 정보 ──
+    "fid",              # API 고유 운항 ID
+    "codeshare",        # 공동운항 여부 (Y/N)
+    "masterflightid",   # 공동운항일 때 실제 운항 편명
+    "depairportcode",   # 출발 공항 코드
+    "arrairportcode",   # 도착 공항 코드
+    "io",               # 도착/출발 구분
+    "line",             # 국내/국제
+    "api_raw",          # API가 준 원본 항목 전체 (JSON) — 나중에 필요한 칸을 다시 꺼낼 수 있게
+    "arr_sched_60m",    # 혼잡도: 도착 공항에 이 편 예정시각 ±30분 안에 도착 예정인 국내선 편수 (전 노선)
+    "arr_sched_day",    # 혼잡도: 도착 공항의 당일 국내선 도착 예정 편수 (전 노선)
+    "dep_metar",        # 날씨: 수집 시점 출발 공항 METAR 원문 (aviationweather.gov)
+    "arr_metar",        # 날씨: 수집 시점 도착 공항 METAR 원문
 ]
+
+ICAO = {"GMP": "RKSS", "CJU": "RKPC"}
+METAR_URL = "https://aviationweather.gov/api/data/metar"
 
 AIRPORTS = {
     "GMP": {"lat": 37.5583, "lon": 126.7906},
@@ -76,10 +93,11 @@ def _fetch_arrivals_page(searchday: str, arr_airport: str, dep_airport: str, pag
         "numOfRows": MAX_NUM_OF_ROWS,
         "searchday": searchday,
         "airport_code": arr_airport,
-        "dep_airport_code": dep_airport,
         "line": "D",
         "type": "json",
     }
+    if dep_airport:
+        params["dep_airport_code"] = dep_airport
     resp = requests.get(BASE_URL, params=params, timeout=10)
     text = resp.text.strip()
 
@@ -215,6 +233,12 @@ def calc_skywatch_eta(flightid: str, dep_code: str, arr_code: str, aircraft_list
 # ── CSV 저장 ──
 def ensure_csv():
     os.makedirs(CSV_DIR, exist_ok=True)
+    if os.path.exists(CSV_PATH):
+        # 열 구성이 바뀐 옛 파일은 이름을 바꿔 보관하고 새 파일로 시작 (열이 섞이지 않게)
+        with open(CSV_PATH, encoding="utf-8-sig") as f:
+            header = f.readline().strip().split(",")
+        if header != CSV_FIELDS:
+            os.rename(CSV_PATH, CSV_PATH.replace(".csv", datetime.now().strftime("_old_%Y%m%d_%H%M.csv")))
     if not os.path.exists(CSV_PATH):
         with open(CSV_PATH, "w", newline="", encoding="utf-8-sig") as f:
             writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
@@ -231,6 +255,40 @@ def append_rows(rows: list[dict]):
 
 
 # ── 한 사이클 ──
+def get_metars() -> dict:
+    """김포(RKSS)·제주(RKPC) 최신 METAR 원문. 실패하면 빈 dict (수집은 계속)."""
+    try:
+        r = requests.get(METAR_URL, params={"ids": ",".join(ICAO.values()), "format": "json"}, timeout=10)
+        out = {}
+        for m in r.json():
+            out[m.get("icaoId")] = m.get("rawOb", "")
+        return out
+    except Exception as e:
+        log(f"  METAR 조회 실패, 날씨 없이 저장: {e}")
+        return {}
+
+
+def get_airport_schedule(today_str: str) -> dict:
+    """도착 공항별 당일 국내선 도착 예정시각 목록 (전 노선). 혼잡도 계산용. 실패하면 빈 목록."""
+    sched = {}
+    for arr in ICAO:
+        try:
+            items = fetch_arrivals(today_str, arr, None)
+            times = []
+            for it in items:
+                lower = {k.lower(): v for k, v in it.items()}
+                if (lower.get("codeshare") or "").upper() == "Y":
+                    continue  # 공동운항 중복 제외
+                try:
+                    times.append(datetime.strptime(str(lower.get("scheduledatetime", "")), "%Y%m%d%H%M"))
+                except ValueError:
+                    pass
+            sched[arr] = times
+        except Exception as e:
+            log(f"  [{arr}] 전 노선 도착 조회 실패, 혼잡도 없이 저장: {e}")
+    return sched
+
+
 def run_cycle():
     collected_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     today_str = datetime.now().strftime("%Y%m%d")
@@ -258,12 +316,35 @@ def run_cycle():
                     "rmkKor": lower.get("rmkkor", ""),
                     "fgenTime": lower.get("fgentime", ""),
                     "skywatch_eta": "",
+                    "fid": lower.get("fid", ""),
+                    "codeshare": lower.get("codeshare", ""),
+                    "masterflightid": lower.get("masterflightid", ""),
+                    "depairportcode": lower.get("depairportcode", ""),
+                    "arrairportcode": lower.get("arrairportcode", ""),
+                    "io": lower.get("io", ""),
+                    "line": lower.get("line", ""),
+                    "api_raw": json.dumps(it, ensure_ascii=False),
                 }
             )
 
     if not rows:
         log("  수집된 운항편이 없습니다 (API 오류 또는 데이터 없음).")
         return
+
+    sched = get_airport_schedule(today_str)
+    metars = get_metars()
+    for row in rows:
+        dep_code, arr_code = row["direction"].split("->")
+        times = sched.get(arr_code)
+        if times is not None:
+            row["arr_sched_day"] = len(times)
+            try:
+                t0 = datetime.strptime(row["scheduledatetime"], "%Y%m%d%H%M")
+                row["arr_sched_60m"] = sum(1 for t in times if abs((t - t0).total_seconds()) <= 1800)
+            except ValueError:
+                row["arr_sched_60m"] = ""
+        row["dep_metar"] = metars.get(ICAO.get(dep_code), "")
+        row["arr_metar"] = metars.get(ICAO.get(arr_code), "")
 
     try:
         aircraft_list = get_live_aircraft()
